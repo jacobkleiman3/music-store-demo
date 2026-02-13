@@ -1,0 +1,8 @@
+{
+    "graphs": {
+        "music_store_agent": "src.agent:agent"
+    },
+    "env": ".env",
+    "dependencies": ["."],
+    "python_version": "3.12"
+}
