@@ -9,6 +9,10 @@ load_dotenv()
 
 from src.agent import agent
 from src.tools import CustomerContext
+from src.config import AGENT_VERSION, get_langsmith_project
+
+print(f"\n[Test Agent] Using {AGENT_VERSION} version")
+print(f"[Test Agent] LangSmith project: {get_langsmith_project()}\n")
 
 def test_music_search():
     """Test the music search capability."""

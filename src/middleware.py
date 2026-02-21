@@ -1,123 +1,160 @@
 """Custom middleware for the music store support bot."""
 
 import json
-from typing import Any
+from typing import Any, Callable
 
-from langchain.agents.middleware import AgentMiddleware, AgentState, HumanInTheLoopMiddleware
-from langchain_core.messages import SystemMessage
-from langgraph.types import interrupt
+from langchain.agents.middleware import AgentMiddleware, AgentState
+from langchain_core.messages import SystemMessage, ToolMessage
+from langchain.tools.tool_node import ToolCallRequest
+from langgraph.types import interrupt, Command
 
 from . import db
 from .tools import CustomerContext
 
 
-class HumanInTheLoopMiddleware(HumanInTheLoopMiddleware):
-    """Human-in-the-loop middleware for requiring approval on sensitive actions."""
+class RefundConfirmationMiddleware(AgentMiddleware):
+    """Human-in-the-loop middleware for requiring confirmation before refund requests.
 
-    def after_model(self, state: AgentState, runtime) -> dict[str, Any] | None:
-        """Override to handle JSON string responses from Studio."""
+    Uses wrap_tool_call to intercept the request_refund tool and ask for customer
+    confirmation before executing.
+    """
+
+    def __init__(self):
+        """Initialize middleware with no additional tools."""
+        super().__init__()
+        self.tools = []
+
+    def wrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], ToolMessage | Command],
+    ) -> ToolMessage | Command:
+        """Intercept request_refund tool and request confirmation."""
+        tool_name = request.tool_call["name"]
+
+        # Only intercept request_refund
+        if tool_name != "request_refund":
+            return handler(request)
+
+        # Build HITLRequest for Studio UI
         from langchain.agents.middleware.human_in_the_loop import HITLRequest
 
-        # Get the last AI message
-        last_ai_msg = state["messages"][-1]
-        if not hasattr(last_ai_msg, "tool_calls") or not last_ai_msg.tool_calls:
-            return None
-
-        # Build interrupt request (same logic as parent)
-        action_requests = []
-        review_configs = []
-        interrupt_indices = []
-
-        for idx, tool_call in enumerate(last_ai_msg.tool_calls):
-            tool_name = tool_call["name"]
-            config = self.interrupt_on.get(tool_name)
-
-            if config is False or config is None:
-                continue
-            if config is True:
-                config = {"allowed_decisions": ["approve", "edit", "reject"]}
-
-            interrupt_indices.append(idx)
-            action_requests.append({
-                "name": tool_name,
-                "args": tool_call["args"],
-                "description": f"{self.description_prefix} Tool: {tool_name} Args: {tool_call['args']}",
-            })
-            review_configs.append({
-                "action_name": tool_name,
-                "allowed_decisions": config.get("allowed_decisions", ["approve", "edit", "reject"]),
-            })
-
-        if not action_requests:
-            return None
-
         hitl_request = HITLRequest(
-            action_requests=action_requests,
-            review_configs=review_configs,
+            action_requests=[{
+                "name": tool_name,
+                "args": request.tool_call["args"],
+                "description": f"Please confirm your refund request. Tool: {tool_name} Args: {request.tool_call['args']}",
+            }],
+            review_configs=[{
+                "action_name": tool_name,
+                "allowed_decisions": ["approve", "reject"],
+            }],
         )
 
-        # Get the interrupt response
+        # Interrupt and wait for customer response
         response = interrupt(hitl_request)
 
-        # PATCH: Handle simplified input formats from Studio
+        # Handle various input formats (int, string, dict)
+        response = self._normalize_response(response)
+
+        # Process decision
+        decision = response["decisions"][0]
+        decision_type = decision.get("type")
+
+        if decision_type == "approve":
+            return handler(request)  # Execute tool
+        elif decision_type == "reject":
+            invoice_id = request.tool_call["args"].get("invoice_id", "unknown")
+            return ToolMessage(
+                content=f"REFUND REJECTED: The customer has declined the refund request for invoice {invoice_id}. "
+                       f"The refund is NOT being submitted. Tell the customer that you've cancelled the refund request "
+                       f"and offer other assistance if needed.",
+                tool_call_id=request.tool_call["id"],
+                name=tool_name,
+            )
+
+        # Fallback: execute normally
+        return handler(request)
+
+    def _normalize_response(self, response: Any) -> dict:
+        """Normalize various response formats to standard decision format."""
         if isinstance(response, (int, float)):
-            # Number input: 1=approve, 2=edit, 3=reject
-            decision_map = {1: "approve", 2: "edit", 3: "reject"}
+            # Number input: 0=approve, 1=reject (Studio UI mapping)
+            decision_map = {0: "approve", 1: "reject"}
             decision_type = decision_map.get(int(response), "approve")
-            response = {"decisions": [{"type": decision_type}] * len(action_requests)}
+            return {"decisions": [{"type": decision_type}]}
+
         elif isinstance(response, str):
             response = response.strip().lower()
-            # Simple word input
-            if response in ("1", "approve", "yes", "y"):
-                response = {"decisions": [{"type": "approve"}] * len(action_requests)}
-            elif response in ("2", "edit"):
-                response = {"decisions": [{"type": "edit"}] * len(action_requests)}
-            elif response in ("3", "reject", "no", "n"):
-                response = {"decisions": [{"type": "reject"}] * len(action_requests)}
+            # Simple word input or numeric string
+            if response in ("0", "approve", "yes", "y"):
+                return {"decisions": [{"type": "approve"}]}
+            elif response in ("1", "reject", "no", "n"):
+                return {"decisions": [{"type": "reject"}]}
             else:
                 # Try parsing as JSON
                 try:
-                    response = json.loads(response)
+                    return json.loads(response)
                 except json.JSONDecodeError:
                     raise ValueError(
                         f"Invalid HITL response: '{response}'. "
-                        f"Use: 1/approve, 2/edit, 3/reject, or full JSON."
+                        f"Use: 0/approve/yes to confirm, 1/reject/no to cancel, or full JSON."
                     )
 
-        decisions = response["decisions"]
+        # Already in dict format
+        return response
 
-        # Validate decision count
-        if len(decisions) != len(interrupt_indices):
-            raise ValueError(
-                f"Number of decisions ({len(decisions)}) does not match "
-                f"number of tool calls ({len(interrupt_indices)})."
+    async def awrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Any],
+    ) -> ToolMessage | Command[Any]:
+        """Async version of wrap_tool_call."""
+        tool_name = request.tool_call["name"]
+
+        # Only intercept request_refund
+        if tool_name != "request_refund":
+            return await handler(request)
+
+        # Build HITLRequest for Studio UI
+        from langchain.agents.middleware.human_in_the_loop import HITLRequest
+
+        hitl_request = HITLRequest(
+            action_requests=[{
+                "name": tool_name,
+                "args": request.tool_call["args"],
+                "description": f"Please confirm your refund request. Tool: {tool_name} Args: {request.tool_call['args']}",
+            }],
+            review_configs=[{
+                "action_name": tool_name,
+                "allowed_decisions": ["approve", "reject"],
+            }],
+        )
+
+        # Interrupt and wait for customer response
+        response = interrupt(hitl_request)
+
+        # Handle various input formats (int, string, dict)
+        response = self._normalize_response(response)
+
+        # Process decision
+        decision = response["decisions"][0]
+        decision_type = decision.get("type")
+
+        if decision_type == "approve":
+            return await handler(request)  # Execute tool
+        elif decision_type == "reject":
+            invoice_id = request.tool_call["args"].get("invoice_id", "unknown")
+            return ToolMessage(
+                content=f"REFUND REJECTED: The customer has declined the refund request for invoice {invoice_id}. "
+                       f"The refund is NOT being submitted. Tell the customer that you've cancelled the refund request "
+                       f"and offer other assistance if needed.",
+                tool_call_id=request.tool_call["id"],
+                name=tool_name,
             )
 
-        # Process decisions
-        revised_tool_calls = []
-        artificial_tool_messages = []
-        decision_idx = 0
-
-        for idx, tool_call in enumerate(last_ai_msg.tool_calls):
-            if idx in interrupt_indices:
-                config = self.interrupt_on[tool_call["name"]]
-                if config is True:
-                    config = {"allowed_decisions": ["approve", "edit", "reject"]}
-                decision = decisions[decision_idx]
-                decision_idx += 1
-
-                revised_tool_call, tool_message = self._process_decision(
-                    decision, tool_call, config
-                )
-                if revised_tool_call is not None:
-                    revised_tool_calls.append(revised_tool_call)
-                if tool_message:
-                    artificial_tool_messages.append(tool_message)
-            else:
-                revised_tool_calls.append(tool_call)
-
-        last_ai_msg.tool_calls = revised_tool_calls
-        return {"messages": [last_ai_msg, *artificial_tool_messages]}
+        # Fallback: execute normally
+        return await handler(request)
 
 
 class CustomerContextMiddleware(AgentMiddleware):

@@ -12,14 +12,14 @@ Build a customer support chatbot for a music store using LangChain's `create_age
 |------------|-------|-------------|
 | **Music Search & Discovery** | `search_music` | Search tracks by artist, album, genre |
 | **Purchase History** | `get_purchase_history`, `get_invoice_details` | View customer's orders and invoices |
-| **Refund Requests** | `request_refund` | Request refund on a purchase (requires approval) |
+| **Refund Requests** | `request_refund` | Request refund on a purchase (requires customer confirmation) |
 
 ## Middleware
 
 | Middleware | Hook | Purpose |
 |------------|------|---------|
-| **CustomerAuthMiddleware** | `before_model` | Reads `customer_id` from runtime context; ensures tools scope to that customer |
-| **HumanInTheLoopMiddleware** | `wrap_tool_call` | Interrupts for approval before executing `request_refund` |
+| **CustomerContextMiddleware** | `before_model` | Reads `customer_id` from runtime context; adds personalized context to agent |
+| **RefundConfirmationMiddleware** | `wrap_tool_call` | Interrupts for confirmation before executing `request_refund` |
 
 ### Customer Auth via Context (How it works)
 
@@ -31,7 +31,11 @@ class CustomerContext:
 agent = create_agent(
     model="claude-sonnet-4-5-20250929",
     tools=[...],
-    middleware=[CustomerAuthMiddleware()],
+    middleware=[
+        SummarizationMiddleware(...),
+        RefundConfirmationMiddleware(),
+        CustomerContextMiddleware(),
+    ],
     context_schema=CustomerContext,
 )
 
@@ -48,8 +52,8 @@ This allows demoing: "As Customer 1, I see X purchases. As Customer 5, I see dif
 │                  create_agent                   │
 ├─────────────────────────────────────────────────┤
 │  Middleware:                                    │
-│    1. CustomerAuthMiddleware                    │
-│    2. HumanInTheLoopMiddleware                  │
+│    1. SummarizationMiddleware                   │
+│    2. RefundConfirmationMiddleware              │
 ├─────────────────────────────────────────────────┤
 │  Tools:                                         │
 │    • search_music(query, genre?, artist?)       │
@@ -85,8 +89,9 @@ This allows demoing: "As Customer 1, I see X purchases. As Customer 5, I see dif
 **Files:** `src/tools.py`
 
 ### 4. Middleware
-- [ ] `CustomerAuthMiddleware` - injects customer_id into runtime context
-- [ ] `HumanInTheLoopMiddleware` - interrupts on `request_refund` tool calls
+- [ ] `SummarizationMiddleware` - summarizes conversation history when it gets too long
+- [ ] `RefundConfirmationMiddleware` - interrupts on `request_refund` tool calls for confirmation
+- [ ] `CustomerContextMiddleware` - enriches agent with personalized customer context
 
 **Files:** `src/middleware.py`
 
@@ -123,12 +128,12 @@ music-store-demo/
 1. **Music Search**: "What rock albums do you have?" → shows catalog search
 2. **Purchase History**: "Show me my recent purchases" → shows auth middleware scoping data
 3. **Invoice Details**: "Tell me more about invoice #5" → deeper drill-down
-4. **Refund Request**: "I'd like a refund on that order" → triggers human-in-the-loop interrupt
+4. **Refund Request**: "I'd like a refund on that order" → triggers customer confirmation interrupt
 5. **LangSmith**: Show traces, middleware execution, debugging workflow
 
 ## Key Demo Points
 
 - **Auth middleware**: Explain how customer_id flows through to all tools
-- **Human-in-the-loop**: Show the interrupt and approval flow in LangSmith Studio
+- **Customer Confirmation**: Show the interrupt and confirmation flow in LangSmith Studio
 - **Tracing**: Use LangSmith to show the full execution trace
 - **Why LangSmith matters**: Debugging, observability, iteration

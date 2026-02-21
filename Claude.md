@@ -23,11 +23,14 @@ music-store-demo/
 │   ├── demo-instructions.md          # Original task requirements
 │   ├── demo-plan.md                  # Implementation plan
 │   ├── langsmith-studio-explained.md # How Studio architecture works
-│   └── demo-customer-auth-explanation.md # How to explain auth in demo
+│   ├── demo-customer-auth-explanation.md # How to explain auth in demo
+│   └── slides-info.md                # Slide deck overview and presentation flow
+├── slides/                           # Presentation slides (PNG images)
 ├── Chinook.db          # SQLite music store database
 ├── langgraph.json      # LangSmith Studio configuration
 ├── pyproject.toml      # Python dependencies
 ├── test_agent.py       # Local testing script
+├── evals.py            # LangSmith evaluations demo
 └── .venv/              # Python 3.12 virtual environment
 ```
 
@@ -38,11 +41,11 @@ music-store-demo/
 | Music Search | `search_music` | Search tracks/albums by name, genre, artist |
 | Purchase History | `get_purchase_history` | View customer's invoices |
 | Invoice Details | `get_invoice_details` | Get line items for an invoice |
-| Refund Requests | `request_refund` | Request refund (triggers human-in-the-loop) |
+| Refund Requests | `request_refund` | Request refund (requires customer confirmation) |
 
 ## Middleware
 
-- **HumanInTheLoopMiddleware**: Requires approval before executing `request_refund`
+- **HumanInTheLoopMiddleware**: Requires customer confirmation before executing `request_refund`
 
 ## Customer Context
 
@@ -84,6 +87,21 @@ langgraph dev
 lsof -ti:2024 | xargs kill
 ```
 
+### Running Evaluations
+```bash
+# Activate virtual environment
+source .venv/bin/activate
+
+# Run both evaluation experiments
+python evals.py
+
+# View results at https://smith.langchain.com
+```
+
+**Evaluations include:**
+1. **Tool Call Accuracy** (`music-store-tool-calls` dataset) - Deterministic evaluator checking correct tool usage
+2. **Response Quality** (`music-store-response-quality` dataset) - LLM-as-judge evaluator for correctness + helpfulness
+
 ## Sample Customers (for testing)
 
 | ID | Name | Country |
@@ -100,6 +118,7 @@ All in the `notes/` folder:
 - `demo-plan.md` - Implementation plan
 - `langsmith-studio-explained.md` - How Studio architecture works
 - `demo-customer-auth-explanation.md` - How to explain customer auth in the demo
+- `slides-info.md` - Slide deck overview and presentation flow
 
 ## Environment Variables
 
@@ -107,4 +126,4 @@ Required in `.env`:
 - `ANTHROPIC_API_KEY` - For Claude model
 - `LANGSMITH_API_KEY` - For tracing
 - `LANGSMITH_TRACING=true`
-- `LANGSMITH_PROJECT=music-store-demo`
+- `LANGSMITH_PROJECT=customer-support-agent`

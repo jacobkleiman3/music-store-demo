@@ -21,6 +21,19 @@ def search_music(
 ) -> str:
     """Search for music in the store catalog.
 
+    PARAMETER USAGE GUIDE:
+    - query: Use for searching SPECIFIC track or album NAMES (e.g., "Thriller", "Bohemian Rhapsody", "Abbey Road")
+    - genre: Use when customer asks for a GENRE or music TYPE (e.g., "Rock", "Jazz", "Classical", "Metal")
+    - artist: Use when customer asks for music BY an ARTIST (e.g., "Beatles", "Miles Davis", "AC/DC")
+
+    You can combine parameters for precise searches (e.g., genre="Jazz" + artist="Miles Davis").
+
+    Examples:
+    - "Show me rock albums" → genre="Rock"
+    - "Find Beatles songs" → artist="Beatles"
+    - "Do you have Thriller?" → query="Thriller"
+    - "Jazz by Miles Davis" → genre="Jazz", artist="Miles Davis"
+
     Args:
         query: Search term for track or album names
         genre: Optional genre filter (e.g., "Rock", "Jazz", "Classical")
@@ -72,7 +85,17 @@ def get_purchase_history(
 ) -> str:
     """Get the customer's purchase history.
 
-    Returns a list of the customer's recent invoices with dates and totals.
+    Use this when customers ask about:
+    - "My purchases" / "my orders"
+    - "What I've bought"
+    - "My purchase history"
+    - "My invoices"
+
+    This returns a summary list of invoices. For details about a specific
+    invoice, use get_invoice_details with the invoice ID.
+
+    Returns:
+        A list of the customer's recent invoices with dates and totals.
     """
     customer_id = runtime.context.customer_id
 
@@ -96,7 +119,15 @@ def get_invoice_details(
     invoice_id: int,
     runtime: ToolRuntime[CustomerContext],
 ) -> str:
-    """Get details for a specific invoice.
+    """Get detailed information for a specific invoice.
+
+    Use this when customers ask about:
+    - "What was in invoice #123?"
+    - "Show me details for invoice 456"
+    - "What did I buy in that order?"
+
+    This returns line items (tracks purchased) for a specific invoice.
+    The customer must own this invoice or access will be denied.
 
     Args:
         invoice_id: The invoice ID to look up
@@ -138,7 +169,10 @@ def request_refund(
 ) -> str:
     """Request a refund for a purchase.
 
-    This action requires manager approval before processing.
+    Use this when customers want to:
+    - Get money back for a purchase
+    - Cancel/return an order
+    - Request a refund
 
     Args:
         invoice_id: The invoice ID to refund
@@ -155,13 +189,11 @@ def request_refund(
     if not invoice:
         return f"Invoice #{invoice_id} not found or doesn't belong to your account."
 
-    # In a real system, this would create a refund request in the database
+    # In a real system, this would process the refund in the database
     return (
-        f"Refund request submitted for Invoice #{invoice_id} "
-        f"(${invoice['Total']:.2f}).\n"
+        f"Refund request submitted for Invoice #{invoice_id} (${invoice['Total']:.2f}).\n"
         f"Reason: {reason}\n\n"
-        "A manager will review your request and you'll receive an email "
-        "confirmation within 24-48 hours."
+        "Your request is being sent for approval. We'll get back to you shortly."
     )
 
 
